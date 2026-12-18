@@ -6,6 +6,7 @@
   <title>HermitCare AI | 이미지 인식</title>
   <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@1.3.1/dist/tf.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/@teachablemachine/image@0.8/dist/teachablemachine-image.min.js"></script>
+  <script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
   <style>
     :root { color-scheme: light; font-family: system-ui, -apple-system, sans-serif; }
     * { box-sizing: border-box; }
@@ -34,8 +35,6 @@
     button, .file-btn { border: 0; border-radius: 10px; background: #245fe5; color: #fff; padding: 11px 15px; font-size: 14px; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
     button:hover:not(:disabled), .file-btn:hover { background: #1d4ed8; }
     button:disabled { opacity: .45; cursor: not-allowed; }
-    button.secondary { background: #e2e8f0; color: #1e293b; }
-    button.secondary:hover:not(:disabled) { background: #cbd5e1; }
     button.danger { background: #dc2626; }
     button.danger:hover:not(:disabled) { background: #b91c1c; }
     #imageInput { display: none; }
@@ -51,6 +50,7 @@
     .bar-fill { height: 100%; background: #94a3b8; border-radius: 999px; transition: width 0.12s linear; }
     .bar-fill.winner { background: #245fe5; }
     #message { min-height: 20px; margin: 10px 0 0; font-size: 13px; }
+    #mqttLog { margin: 12px 0 0; font-size: 12px; color: #64748b; }
     .ok { color: #087e4b; }
     .bad { color: #b42318; }
     footer { margin-top: 18px; font-size: 12px; line-height: 1.6; color: #64748b; }
@@ -65,10 +65,11 @@
   <header>
     <div>
       <h1>🦀 HermitCare AI</h1>
-      <div class="muted">티쳐블 머신 이미지 인식 · 브라우저 실시간 판별</div>
+      <div class="muted">티쳐블 머신 이미지 인식 · 아두이노 MQTT 연동</div>
     </div>
     <div class="header-actions">
       <a class="nav-link" href="index.html">← 환경 모니터링</a>
+      <span id="mqttStatus" class="pill loading">MQTT 연결 중...</span>
       <span id="modelStatus" class="pill">모델 대기 중</span>
     </div>
   </header>
@@ -78,10 +79,10 @@
       <h2>모델 주소 설정</h2>
       <label for="modelUrlInput">Teachable Machine 모델 URL</label>
       <div class="url-row">
-        <input id="modelUrlInput" type="url" placeholder="https://teachablemachine.withgoogle.com/models/XXXXXXXX/">
+        <input id="modelUrlInput" type="url" placeholder="https://teachablemachine.withgoogle.com/models/iLW1LVfJC/">
         <button id="loadBtn" type="button">모델 불러오기</button>
       </div>
-      <p id="message" class="muted">티쳐블 머신에서 업로드한 공유 URL을 입력한 뒤 모델 불러오기를 누르세요.</p>
+      <p id="message" class="muted">모델을 불러오면 웹캠 또는 사진으로 판별해 결과를 아두이노로 전송합니다.</p>
     </article>
 
     <article class="card">
@@ -111,24 +112,32 @@
       <div id="probList" class="prob-list">
         <div class="muted small">모델을 불러오면 클래스별 확률이 표시됩니다.</div>
       </div>
+      <p id="mqttLog">최근 아두이노 전송: 대기 중 (웹캠 실행 시 2초 간격)</p>
     </article>
   </section>
 
   <footer>
-    이미지 판별은 사용자 브라우저 안에서 직접 실행되며, 카메라 영상이나 선택한 사진은 외부 서버로 전송되지 않습니다.<br>
-    주의: 티쳐블 머신의 공유 모델 URL은 공개 링크이므로 민감한 용도에는 사용하지 마세요.
+    이미지 판별은 브라우저 안에서 실행되며 원본 영상·사진은 외부 서버로 올라가지 않습니다.<br>
+    판별 결과(클래스명·확률)만 MQTT를 통해 아두이노로 전달되며, 아두이노가 센서 값과 함께 판단해 ntfy 알림을 보냅니다.
   </footer>
 </main>
 
 <script>
-  // 여기에 본인 티쳐블 머신 모델 URL을 붙여 넣으면 접속할 때 입력란에 자동으로 채워집니다.
-  // 예: const DEFAULT_MODEL_URL = "https://teachablemachine.withgoogle.com/models/AbCdEfGh/";
+  // ===== 1. 티쳐블 머신 모델 URL =====
   const DEFAULT_MODEL_URL = "https://teachablemachine.withgoogle.com/models/iLW1LVfJC/";
+
+  // ===== 2. MQTT 설정 (index.html / HermitCare.ino 와 동일하게 유지) =====
+  const DEVICE_ID = "hc-demo-7f32a9b81e";
+  const AI_TOPIC = `hermitcare/${DEVICE_ID}/ai`;
+  const BROKER_URL = "wss://broker.emqx.io:8084/mqtt";
+  const PUBLISH_INTERVAL_MS = 2000;
 
   const isIos = /iPhone|iPad|iPod/i.test(navigator.userAgent);
 
   const modelUrlInput = document.getElementById("modelUrlInput");
   const modelStatus = document.getElementById("modelStatus");
+  const mqttStatus = document.getElementById("mqttStatus");
+  const mqttLog = document.getElementById("mqttLog");
   const messageEl = document.getElementById("message");
   const loadBtn = document.getElementById("loadBtn");
   const startCamBtn = document.getElementById("startCamBtn");
@@ -147,25 +156,78 @@
   let isRunningCam = false;
   let currentObjectUrl = null;
   let barRows = [];
+  let lastAiPublish = 0;
 
   if (DEFAULT_MODEL_URL) {
     modelUrlInput.value = DEFAULT_MODEL_URL;
+  }
+
+  function setStatus(el, text, type) {
+    el.textContent = text;
+    el.className = "pill" + (type ? " " + type : "");
+  }
+
+  function setMessage(text, type = "muted") {
+    messageEl.textContent = text;
+    messageEl.className = type;
+  }
+
+  // MQTT 연결 (아두이노로 AI 인식 결과 전송)
+  const mqttClient = mqtt.connect(BROKER_URL, {
+    clientId: "HermitCareAI_" + Math.random().toString(16).slice(2, 10),
+    clean: true,
+    connectTimeout: 8000,
+    reconnectPeriod: 3000,
+    keepalive: 30
+  });
+
+  mqttClient.on("connect", () => {
+    setStatus(mqttStatus, "● MQTT 연결됨", "ready");
+  });
+
+  mqttClient.on("reconnect", () => {
+    setStatus(mqttStatus, "MQTT 재연결 중...", "loading");
+  });
+
+  mqttClient.on("offline", () => {
+    setStatus(mqttStatus, "MQTT 연결 끊김", "error");
+  });
+
+  mqttClient.on("error", (err) => {
+    console.error("MQTT error:", err);
+    setStatus(mqttStatus, "MQTT 오류", "error");
+  });
+
+  function publishAiResult(label, probability, force = false) {
+    if (!mqttClient.connected) {
+      mqttLog.textContent = "최근 아두이노 전송: MQTT 연결 대기 중";
+      return;
+    }
+
+    const now = Date.now();
+    if (!force && now - lastAiPublish < PUBLISH_INTERVAL_MS) return;
+    lastAiPublish = now;
+
+    const payload = {
+      label,
+      probability: Number(probability.toFixed(3)),
+      ts: now
+    };
+
+    mqttClient.publish(AI_TOPIC, JSON.stringify(payload), { qos: 0 }, (err) => {
+      if (err) {
+        mqttLog.textContent = "최근 아두이노 전송 실패: " + err.message;
+      } else {
+        const timeStr = new Date().toLocaleTimeString("ko-KR");
+        mqttLog.textContent = `최근 아두이노 전송: ${label} (${(probability * 100).toFixed(1)}%) · ${timeStr}`;
+      }
+    });
   }
 
   function normalizeUrl(raw) {
     const trimmed = raw.trim();
     if (!trimmed) return "";
     return trimmed.endsWith("/") ? trimmed : trimmed + "/";
-  }
-
-  function setStatus(text, type) {
-    modelStatus.textContent = text;
-    modelStatus.className = "pill" + (type ? " " + type : "");
-  }
-
-  function setMessage(text, type = "muted") {
-    messageEl.textContent = text;
-    messageEl.className = type;
   }
 
   function clearPreview() {
@@ -203,7 +265,7 @@
     }
   }
 
-  function renderPredictions(predictions) {
+  function renderPredictions(predictions, forcePublish = false) {
     if (!predictions || predictions.length === 0) return;
 
     let bestIndex = 0;
@@ -225,13 +287,15 @@
       row.barFill.style.width = pct.toFixed(1) + "%";
       row.barFill.className = i === bestIndex ? "bar-fill winner" : "bar-fill";
     }
+
+    publishAiResult(best.className, best.probability, forcePublish);
   }
 
   async function ensureModelLoaded() {
     const url = normalizeUrl(modelUrlInput.value);
     if (!url) {
       setMessage("먼저 티쳐블 머신 모델 URL을 입력해 주세요.", "bad");
-      setStatus("URL 필요", "error");
+      setStatus(modelStatus, "URL 필요", "error");
       return false;
     }
 
@@ -240,7 +304,7 @@
     }
 
     loadBtn.disabled = true;
-    setStatus("모델 불러오는 중...", "loading");
+    setStatus(modelStatus, "모델 불러오는 중...", "loading");
     setMessage("모델 파일을 내려받는 중입니다. 잠시 기다려 주세요.", "muted");
 
     try {
@@ -248,14 +312,14 @@
       model = loaded;
       loadedUrl = url;
       buildProbRows(model.getClassLabels());
-      setStatus("● 모델 준비됨", "ready");
+      setStatus(modelStatus, "● 모델 준비됨", "ready");
       setMessage("모델 로드 완료! 웹캠을 시작하거나 사진을 선택하세요.", "ok");
       return true;
     } catch (err) {
       console.error(err);
       model = null;
       loadedUrl = "";
-      setStatus("로드 실패", "error");
+      setStatus(modelStatus, "로드 실패", "error");
       setMessage("모델을 불러오지 못했습니다. URL 끝 슬래시(/)와 업로드 여부를 확인하세요.", "bad");
       return false;
     } finally {
@@ -283,11 +347,18 @@
 
   async function camLoop() {
     if (!isRunningCam || !webcam || !model) return;
-    webcam.update();
-    const target = isIos ? webcam.webcam : webcam.canvas;
-    const predictions = await model.predict(target);
-    renderPredictions(predictions);
-    rafId = requestAnimationFrame(camLoop);
+    try {
+      webcam.update();
+      const target = isIos ? webcam.webcam : webcam.canvas;
+      const predictions = await model.predict(target);
+      if (!isRunningCam) return;
+      renderPredictions(predictions, false);
+    } catch (err) {
+      console.error("Prediction error:", err);
+    }
+    if (isRunningCam) {
+      rafId = requestAnimationFrame(camLoop);
+    }
   }
 
   loadBtn.addEventListener("click", () => {
@@ -312,7 +383,7 @@
         previewBox.appendChild(webcam.webcam);
         const videoEl = webcam.webcam;
         videoEl.setAttribute("playsinline", true);
-        videoEl.muted = "true";
+        videoEl.muted = true;
         if (flip) videoEl.style.transform = "scaleX(-1)";
       } else {
         previewBox.appendChild(webcam.canvas);
@@ -321,7 +392,7 @@
       await webcam.play();
       isRunningCam = true;
       stopCamBtn.disabled = false;
-      setMessage("실시간 웹캠 판별 중입니다.", "ok");
+      setMessage("실시간 웹캠 판별 및 아두이노 전송 중입니다.", "ok");
       rafId = requestAnimationFrame(camLoop);
     } catch (err) {
       console.error(err);
@@ -354,8 +425,8 @@
     img.onload = async () => {
       try {
         const predictions = await model.predict(img, false);
-        renderPredictions(predictions);
-        setMessage("사진 판별 완료: " + file.name, "ok");
+        renderPredictions(predictions, true);
+        setMessage("사진 판별 및 전송 완료: " + file.name, "ok");
       } catch (err) {
         console.error(err);
         setMessage("사진 판별 중 오류가 발생했습니다.", "bad");
