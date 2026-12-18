@@ -32,15 +32,20 @@
     .url-row { display: flex; gap: 8px; flex-wrap: wrap; }
     .url-row input[type="url"] { flex: 1 1 260px; }
     .btn-row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
-    button, .file-btn { border: 0; border-radius: 10px; background: #245fe5; color: #fff; padding: 11px 15px; font-size: 14px; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
+    button, .file-btn { border: 0; border-radius: 10px; background: #245fe5; color: #fff; padding: 11px 14px; font-size: 14px; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
     button:hover:not(:disabled), .file-btn:hover { background: #1d4ed8; }
     button:disabled { opacity: .45; cursor: not-allowed; }
+    button.capture { background: #0f766e; }
+    button.capture:hover:not(:disabled) { background: #0d5e58; }
     button.danger { background: #dc2626; }
     button.danger:hover:not(:disabled) { background: #b91c1c; }
     #imageInput { display: none; }
     .check-row { display: flex; align-items: center; gap: 6px; margin-top: 10px; font-size: 13px; color: #475569; }
     .preview-box { width: 100%; min-height: 280px; background: #f7f9fc; border: 1px dashed #cbd5e1; border-radius: 12px; display: flex; align-items: center; justify-content: center; overflow: hidden; padding: 8px; text-align: center; }
     .preview-box canvas, .preview-box video, .preview-box img { max-width: 100%; width: 280px; height: auto; border-radius: 10px; display: block; }
+    .snapshot-box { margin-top: 12px; background: #f7f9fc; border-radius: 10px; padding: 10px; display: none; align-items: center; gap: 10px; }
+    .snapshot-box.show { display: flex; }
+    .snapshot-box img { width: 64px; height: 64px; object-fit: cover; border-radius: 8px; border: 1px solid #cbd5e1; }
     .top-result { background: #f7f9fc; border-radius: 12px; padding: 14px; margin-bottom: 14px; }
     .top-label { font-size: 26px; font-weight: 800; letter-spacing: -0.5px; margin-top: 4px; color: #17233b; }
     .top-prob { font-size: 15px; font-weight: 600; color: #245fe5; margin-top: 2px; }
@@ -50,6 +55,7 @@
     .bar-fill { height: 100%; background: #94a3b8; border-radius: 999px; transition: width 0.12s linear; }
     .bar-fill.winner { background: #245fe5; }
     #message { min-height: 20px; margin: 10px 0 0; font-size: 13px; }
+    #modelClasses { margin: 6px 0 0; font-size: 12px; color: #475569; }
     #mqttLog { margin: 12px 0 0; font-size: 12px; color: #64748b; }
     .ok { color: #087e4b; }
     .bad { color: #b42318; }
@@ -65,7 +71,7 @@
   <header>
     <div>
       <h1>🦀 HermitCare AI</h1>
-      <div class="muted">티쳐블 머신 이미지 인식 · 아두이노 MQTT 연동</div>
+      <div class="muted">티쳐블 머신 이미지 인식 · 촬영 저장 · 아두이노 MQTT 연동</div>
     </div>
     <div class="header-actions">
       <a class="nav-link" href="index.html">← 환경 모니터링</a>
@@ -79,10 +85,11 @@
       <h2>모델 주소 설정</h2>
       <label for="modelUrlInput">Teachable Machine 모델 URL</label>
       <div class="url-row">
-        <input id="modelUrlInput" type="url" placeholder="https://teachablemachine.withgoogle.com/models/iLW1LVfJC/">
+        <input id="modelUrlInput" type="url" placeholder="https://teachablemachine.withgoogle.com/models/XXXXXXXX/">
         <button id="loadBtn" type="button">모델 불러오기</button>
       </div>
-      <p id="message" class="muted">모델을 불러오면 웹캠 또는 사진으로 판별해 결과를 아두이노로 전송합니다.</p>
+      <p id="message" class="muted">모델을 불러오면 웹캠·촬영·사진으로 판별해 결과를 아두이노로 전송합니다.</p>
+      <p id="modelClasses"></p>
     </article>
 
     <article class="card">
@@ -92,6 +99,7 @@
       </div>
       <div class="btn-row">
         <button id="startCamBtn" type="button">웹캠 시작</button>
+        <button id="captureBtn" type="button" class="capture" disabled>촬영 및 저장</button>
         <button id="stopCamBtn" type="button" class="danger" disabled>중지</button>
         <label class="file-btn" for="imageInput">사진 파일 선택</label>
         <input id="imageInput" type="file" accept="image/*">
@@ -100,6 +108,13 @@
         <input id="flipCheck" type="checkbox" checked>
         좌우 반전 (일반 웹캠용, 후면 카메라는 해제)
       </label>
+      <div id="snapshotBox" class="snapshot-box">
+        <img id="snapshotImg" alt="촬영된 사진 미리보기">
+        <div class="small">
+          <strong id="snapshotName">최근 촬영 저장됨</strong>
+          <div id="snapshotMeta" class="muted"></div>
+        </div>
+      </div>
     </article>
 
     <article class="card">
@@ -117,8 +132,8 @@
   </section>
 
   <footer>
-    이미지 판별은 브라우저 안에서 실행되며 원본 영상·사진은 외부 서버로 올라가지 않습니다.<br>
-    판별 결과(클래스명·확률)만 MQTT를 통해 아두이노로 전달되며, 아두이노가 센서 값과 함께 판단해 ntfy 알림을 보냅니다.
+    이미지 판별과 촬영 저장은 브라우저 안에서 실행되며 원본 영상·사진은 외부 서버로 올라가지 않습니다.<br>
+    판별 결과(클래스명·확률)만 MQTT를 통해 아두이노로 전달되며, 아두이노가 센서 값과 함께 판단해 제어 및 ntfy 알림을 수행합니다.
   </footer>
 </main>
 
@@ -136,15 +151,21 @@
 
   const modelUrlInput = document.getElementById("modelUrlInput");
   const modelStatus = document.getElementById("modelStatus");
+  const modelClassesEl = document.getElementById("modelClasses");
   const mqttStatus = document.getElementById("mqttStatus");
   const mqttLog = document.getElementById("mqttLog");
   const messageEl = document.getElementById("message");
   const loadBtn = document.getElementById("loadBtn");
   const startCamBtn = document.getElementById("startCamBtn");
+  const captureBtn = document.getElementById("captureBtn");
   const stopCamBtn = document.getElementById("stopCamBtn");
   const imageInput = document.getElementById("imageInput");
   const flipCheck = document.getElementById("flipCheck");
   const previewBox = document.getElementById("previewBox");
+  const snapshotBox = document.getElementById("snapshotBox");
+  const snapshotImg = document.getElementById("snapshotImg");
+  const snapshotName = document.getElementById("snapshotName");
+  const snapshotMeta = document.getElementById("snapshotMeta");
   const topLabel = document.getElementById("topLabel");
   const topProb = document.getElementById("topProb");
   const probList = document.getElementById("probList");
@@ -172,7 +193,6 @@
     messageEl.className = type;
   }
 
-  // MQTT 연결 (아두이노로 AI 인식 결과 전송)
   const mqttClient = mqtt.connect(BROKER_URL, {
     clientId: "HermitCareAI_" + Math.random().toString(16).slice(2, 10),
     clean: true,
@@ -266,7 +286,7 @@
   }
 
   function renderPredictions(predictions, forcePublish = false) {
-    if (!predictions || predictions.length === 0) return;
+    if (!predictions || predictions.length === 0) return null;
 
     let bestIndex = 0;
     for (let i = 1; i < predictions.length; i++) {
@@ -289,6 +309,7 @@
     }
 
     publishAiResult(best.className, best.probability, forcePublish);
+    return best;
   }
 
   async function ensureModelLoaded() {
@@ -311,7 +332,9 @@
       const loaded = await tmImage.load(url + "model.json", url + "metadata.json");
       model = loaded;
       loadedUrl = url;
-      buildProbRows(model.getClassLabels());
+      const labels = model.getClassLabels();
+      buildProbRows(labels);
+      modelClassesEl.textContent = "모델 클래스 (아두이노 AI_CLASS_DRY/OK/WET 에 동일하게 입력): " + labels.join(" / ");
       setStatus(modelStatus, "● 모델 준비됨", "ready");
       setMessage("모델 로드 완료! 웹캠을 시작하거나 사진을 선택하세요.", "ok");
       return true;
@@ -319,6 +342,7 @@
       console.error(err);
       model = null;
       loadedUrl = "";
+      modelClassesEl.textContent = "";
       setStatus(modelStatus, "로드 실패", "error");
       setMessage("모델을 불러오지 못했습니다. URL 끝 슬래시(/)와 업로드 여부를 확인하세요.", "bad");
       return false;
@@ -342,6 +366,7 @@
       webcam = null;
     }
     startCamBtn.disabled = false;
+    captureBtn.disabled = true;
     stopCamBtn.disabled = true;
   }
 
@@ -359,6 +384,12 @@
     if (isRunningCam) {
       rafId = requestAnimationFrame(camLoop);
     }
+  }
+
+  function makeTimestampName() {
+    const d = new Date();
+    const pad = (n) => String(n).padStart(2, "0");
+    return `hermitcare-${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}.png`;
   }
 
   loadBtn.addEventListener("click", () => {
@@ -391,6 +422,7 @@
 
       await webcam.play();
       isRunningCam = true;
+      captureBtn.disabled = false;
       stopCamBtn.disabled = false;
       setMessage("실시간 웹캠 판별 및 아두이노 전송 중입니다.", "ok");
       rafId = requestAnimationFrame(camLoop);
@@ -398,6 +430,53 @@
       console.error(err);
       stopCamera();
       setMessage("카메라를 열 수 없습니다. 브라우저 권한과 HTTPS 주소를 확인하세요.", "bad");
+    }
+  });
+
+  captureBtn.addEventListener("click", async () => {
+    if (!isRunningCam || !webcam || !model) return;
+    try {
+      const outCanvas = document.createElement("canvas");
+      const size = 320;
+      outCanvas.width = size;
+      outCanvas.height = size;
+      const ctx = outCanvas.getContext("2d");
+
+      if (isIos) {
+        const video = webcam.webcam;
+        if (flipCheck.checked) {
+          ctx.translate(size, 0);
+          ctx.scale(-1, 1);
+        }
+        ctx.drawImage(video, 0, 0, size, size);
+      } else {
+        webcam.update();
+        ctx.drawImage(webcam.canvas, 0, 0, size, size);
+      }
+
+      const dataUrl = outCanvas.toDataURL("image/png");
+      const filename = makeTimestampName();
+
+      const link = document.createElement("a");
+      link.href = dataUrl;
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+
+      const predictions = await model.predict(outCanvas);
+      const best = renderPredictions(predictions, true);
+
+      snapshotImg.src = dataUrl;
+      snapshotName.textContent = filename;
+      snapshotMeta.textContent = best
+        ? `판별: ${best.className} (${(best.probability * 100).toFixed(1)}%) · 즉시 전송됨`
+        : "저장 완료";
+      snapshotBox.className = "snapshot-box show";
+      setMessage("촬영 사진 저장 및 아두이노 전송 완료: " + filename, "ok");
+    } catch (err) {
+      console.error("Capture error:", err);
+      setMessage("촬영 저장 중 오류가 발생했습니다.", "bad");
     }
   });
 
