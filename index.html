@@ -1,0 +1,376 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>HermitCare AI | 이미지 인식</title>
+  <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@1.3.1/dist/tf.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@teachablemachine/image@0.8/dist/teachablemachine-image.min.js"></script>
+  <style>
+    :root { color-scheme: light; font-family: system-ui, -apple-system, sans-serif; }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: #f3f6fb; color: #17233b; }
+    main { max-width: 900px; margin: 36px auto; padding: 0 16px 40px; }
+    header { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 22px; }
+    h1 { margin: 0; font-size: 28px; }
+    .header-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .muted { color: #64748b; }
+    .small { font-size: 13px; }
+    .pill { border-radius: 999px; padding: 7px 12px; background: #e2e8f0; color: #334155; font-size: 13px; font-weight: 600; }
+    .pill.ready { background: #dcfce7; color: #166534; }
+    .pill.loading { background: #fef3c7; color: #92400e; }
+    .pill.error { background: #fee2e2; color: #991b1b; }
+    .nav-link { text-decoration: none; border: 1px solid #cbd5e1; background: #fff; color: #17233b; padding: 7px 12px; border-radius: 999px; font-size: 13px; font-weight: 600; }
+    .nav-link:hover { background: #f8fafc; }
+    .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+    .card { background: #fff; border: 1px solid #e3eaf4; border-radius: 16px; padding: 18px; box-shadow: 0 6px 20px #152b4b0a; }
+    .card.wide { grid-column: 1 / -1; }
+    .card h2 { margin: 0 0 12px; font-size: 16px; }
+    label { display: block; font-weight: 650; margin-bottom: 7px; font-size: 14px; }
+    input[type="url"] { width: 100%; border: 1px solid #cbd5e1; border-radius: 10px; padding: 11px 12px; font-size: 14px; background: #fff; color: #17233b; }
+    .url-row { display: flex; gap: 8px; flex-wrap: wrap; }
+    .url-row input[type="url"] { flex: 1 1 260px; }
+    .btn-row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+    button, .file-btn { border: 0; border-radius: 10px; background: #245fe5; color: #fff; padding: 11px 15px; font-size: 14px; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
+    button:hover:not(:disabled), .file-btn:hover { background: #1d4ed8; }
+    button:disabled { opacity: .45; cursor: not-allowed; }
+    button.secondary { background: #e2e8f0; color: #1e293b; }
+    button.secondary:hover:not(:disabled) { background: #cbd5e1; }
+    button.danger { background: #dc2626; }
+    button.danger:hover:not(:disabled) { background: #b91c1c; }
+    #imageInput { display: none; }
+    .check-row { display: flex; align-items: center; gap: 6px; margin-top: 10px; font-size: 13px; color: #475569; }
+    .preview-box { width: 100%; min-height: 280px; background: #f7f9fc; border: 1px dashed #cbd5e1; border-radius: 12px; display: flex; align-items: center; justify-content: center; overflow: hidden; padding: 8px; text-align: center; }
+    .preview-box canvas, .preview-box video, .preview-box img { max-width: 100%; width: 280px; height: auto; border-radius: 10px; display: block; }
+    .top-result { background: #f7f9fc; border-radius: 12px; padding: 14px; margin-bottom: 14px; }
+    .top-label { font-size: 26px; font-weight: 800; letter-spacing: -0.5px; margin-top: 4px; color: #17233b; }
+    .top-prob { font-size: 15px; font-weight: 600; color: #245fe5; margin-top: 2px; }
+    .prob-list { display: flex; flex-direction: column; gap: 10px; }
+    .prob-head { display: flex; justify-content: space-between; font-size: 14px; margin-bottom: 4px; gap: 8px; }
+    .bar-bg { width: 100%; height: 10px; background: #e2e8f0; border-radius: 999px; overflow: hidden; }
+    .bar-fill { height: 100%; background: #94a3b8; border-radius: 999px; transition: width 0.12s linear; }
+    .bar-fill.winner { background: #245fe5; }
+    #message { min-height: 20px; margin: 10px 0 0; font-size: 13px; }
+    .ok { color: #087e4b; }
+    .bad { color: #b42318; }
+    footer { margin-top: 18px; font-size: 12px; line-height: 1.6; color: #64748b; }
+    @media (max-width: 640px) {
+      .grid { grid-template-columns: 1fr; }
+      main { margin-top: 22px; }
+    }
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <div>
+      <h1>🦀 HermitCare AI</h1>
+      <div class="muted">티쳐블 머신 이미지 인식 · 브라우저 실시간 판별</div>
+    </div>
+    <div class="header-actions">
+      <a class="nav-link" href="index.html">← 환경 모니터링</a>
+      <span id="modelStatus" class="pill">모델 대기 중</span>
+    </div>
+  </header>
+
+  <section class="grid">
+    <article class="card wide">
+      <h2>모델 주소 설정</h2>
+      <label for="modelUrlInput">Teachable Machine 모델 URL</label>
+      <div class="url-row">
+        <input id="modelUrlInput" type="url" placeholder="https://teachablemachine.withgoogle.com/models/XXXXXXXX/">
+        <button id="loadBtn" type="button">모델 불러오기</button>
+      </div>
+      <p id="message" class="muted">티쳐블 머신에서 업로드한 공유 URL을 입력한 뒤 모델 불러오기를 누르세요.</p>
+    </article>
+
+    <article class="card">
+      <h2>카메라 / 사진 입력</h2>
+      <div id="previewBox" class="preview-box">
+        <span class="muted small">웹캠을 켜거나 사진 파일을 선택하세요.</span>
+      </div>
+      <div class="btn-row">
+        <button id="startCamBtn" type="button">웹캠 시작</button>
+        <button id="stopCamBtn" type="button" class="danger" disabled>중지</button>
+        <label class="file-btn" for="imageInput">사진 파일 선택</label>
+        <input id="imageInput" type="file" accept="image/*">
+      </div>
+      <label class="check-row">
+        <input id="flipCheck" type="checkbox" checked>
+        좌우 반전 (일반 웹캠용, 후면 카메라는 해제)
+      </label>
+    </article>
+
+    <article class="card">
+      <h2>인식 결과</h2>
+      <div class="top-result">
+        <div class="muted small">가장 높은 확률</div>
+        <div id="topLabel" class="top-label">--</div>
+        <div id="topProb" class="top-prob">확률: --</div>
+      </div>
+      <div id="probList" class="prob-list">
+        <div class="muted small">모델을 불러오면 클래스별 확률이 표시됩니다.</div>
+      </div>
+    </article>
+  </section>
+
+  <footer>
+    이미지 판별은 사용자 브라우저 안에서 직접 실행되며, 카메라 영상이나 선택한 사진은 외부 서버로 전송되지 않습니다.<br>
+    주의: 티쳐블 머신의 공유 모델 URL은 공개 링크이므로 민감한 용도에는 사용하지 마세요.
+  </footer>
+</main>
+
+<script>
+  // 여기에 본인 티쳐블 머신 모델 URL을 붙여 넣으면 접속할 때 입력란에 자동으로 채워집니다.
+  // 예: const DEFAULT_MODEL_URL = "https://teachablemachine.withgoogle.com/models/AbCdEfGh/";
+  const DEFAULT_MODEL_URL = "https://teachablemachine.withgoogle.com/models/iLW1LVfJC/";
+
+  const isIos = /iPhone|iPad|iPod/i.test(navigator.userAgent);
+
+  const modelUrlInput = document.getElementById("modelUrlInput");
+  const modelStatus = document.getElementById("modelStatus");
+  const messageEl = document.getElementById("message");
+  const loadBtn = document.getElementById("loadBtn");
+  const startCamBtn = document.getElementById("startCamBtn");
+  const stopCamBtn = document.getElementById("stopCamBtn");
+  const imageInput = document.getElementById("imageInput");
+  const flipCheck = document.getElementById("flipCheck");
+  const previewBox = document.getElementById("previewBox");
+  const topLabel = document.getElementById("topLabel");
+  const topProb = document.getElementById("topProb");
+  const probList = document.getElementById("probList");
+
+  let model = null;
+  let loadedUrl = "";
+  let webcam = null;
+  let rafId = null;
+  let isRunningCam = false;
+  let currentObjectUrl = null;
+  let barRows = [];
+
+  if (DEFAULT_MODEL_URL) {
+    modelUrlInput.value = DEFAULT_MODEL_URL;
+  }
+
+  function normalizeUrl(raw) {
+    const trimmed = raw.trim();
+    if (!trimmed) return "";
+    return trimmed.endsWith("/") ? trimmed : trimmed + "/";
+  }
+
+  function setStatus(text, type) {
+    modelStatus.textContent = text;
+    modelStatus.className = "pill" + (type ? " " + type : "");
+  }
+
+  function setMessage(text, type = "muted") {
+    messageEl.textContent = text;
+    messageEl.className = type;
+  }
+
+  function clearPreview() {
+    previewBox.replaceChildren();
+    if (currentObjectUrl) {
+      URL.revokeObjectURL(currentObjectUrl);
+      currentObjectUrl = null;
+    }
+  }
+
+  function buildProbRows(classLabels) {
+    probList.replaceChildren();
+    barRows = [];
+    for (const name of classLabels) {
+      const row = document.createElement("div");
+
+      const head = document.createElement("div");
+      head.className = "prob-head";
+      const labelSpan = document.createElement("span");
+      labelSpan.textContent = name;
+      const pctSpan = document.createElement("strong");
+      pctSpan.textContent = "0.0%";
+      head.append(labelSpan, pctSpan);
+
+      const barBg = document.createElement("div");
+      barBg.className = "bar-bg";
+      const barFill = document.createElement("div");
+      barFill.className = "bar-fill";
+      barFill.style.width = "0%";
+      barBg.appendChild(barFill);
+
+      row.append(head, barBg);
+      probList.appendChild(row);
+      barRows.push({ label: name, pctSpan, barFill });
+    }
+  }
+
+  function renderPredictions(predictions) {
+    if (!predictions || predictions.length === 0) return;
+
+    let bestIndex = 0;
+    for (let i = 1; i < predictions.length; i++) {
+      if (predictions[i].probability > predictions[bestIndex].probability) {
+        bestIndex = i;
+      }
+    }
+
+    const best = predictions[bestIndex];
+    topLabel.textContent = best.className;
+    topProb.textContent = "확률: " + (best.probability * 100).toFixed(1) + "%";
+
+    for (let i = 0; i < predictions.length; i++) {
+      const pct = Math.max(0, Math.min(100, predictions[i].probability * 100));
+      const row = barRows[i];
+      if (!row) continue;
+      row.pctSpan.textContent = pct.toFixed(1) + "%";
+      row.barFill.style.width = pct.toFixed(1) + "%";
+      row.barFill.className = i === bestIndex ? "bar-fill winner" : "bar-fill";
+    }
+  }
+
+  async function ensureModelLoaded() {
+    const url = normalizeUrl(modelUrlInput.value);
+    if (!url) {
+      setMessage("먼저 티쳐블 머신 모델 URL을 입력해 주세요.", "bad");
+      setStatus("URL 필요", "error");
+      return false;
+    }
+
+    if (model && loadedUrl === url) {
+      return true;
+    }
+
+    loadBtn.disabled = true;
+    setStatus("모델 불러오는 중...", "loading");
+    setMessage("모델 파일을 내려받는 중입니다. 잠시 기다려 주세요.", "muted");
+
+    try {
+      const loaded = await tmImage.load(url + "model.json", url + "metadata.json");
+      model = loaded;
+      loadedUrl = url;
+      buildProbRows(model.getClassLabels());
+      setStatus("● 모델 준비됨", "ready");
+      setMessage("모델 로드 완료! 웹캠을 시작하거나 사진을 선택하세요.", "ok");
+      return true;
+    } catch (err) {
+      console.error(err);
+      model = null;
+      loadedUrl = "";
+      setStatus("로드 실패", "error");
+      setMessage("모델을 불러오지 못했습니다. URL 끝 슬래시(/)와 업로드 여부를 확인하세요.", "bad");
+      return false;
+    } finally {
+      loadBtn.disabled = false;
+    }
+  }
+
+  function stopCamera() {
+    isRunningCam = false;
+    if (rafId !== null) {
+      cancelAnimationFrame(rafId);
+      rafId = null;
+    }
+    if (webcam) {
+      try {
+        webcam.stop();
+      } catch (e) {
+        console.warn(e);
+      }
+      webcam = null;
+    }
+    startCamBtn.disabled = false;
+    stopCamBtn.disabled = true;
+  }
+
+  async function camLoop() {
+    if (!isRunningCam || !webcam || !model) return;
+    webcam.update();
+    const target = isIos ? webcam.webcam : webcam.canvas;
+    const predictions = await model.predict(target);
+    renderPredictions(predictions);
+    rafId = requestAnimationFrame(camLoop);
+  }
+
+  loadBtn.addEventListener("click", () => {
+    ensureModelLoaded();
+  });
+
+  startCamBtn.addEventListener("click", async () => {
+    stopCamera();
+    const ready = await ensureModelLoaded();
+    if (!ready) return;
+
+    startCamBtn.disabled = true;
+    setMessage("카메라 권한을 요청하는 중입니다...", "muted");
+
+    try {
+      const flip = flipCheck.checked;
+      webcam = new tmImage.Webcam(320, 320, flip);
+      await webcam.setup();
+
+      clearPreview();
+      if (isIos) {
+        previewBox.appendChild(webcam.webcam);
+        const videoEl = webcam.webcam;
+        videoEl.setAttribute("playsinline", true);
+        videoEl.muted = "true";
+        if (flip) videoEl.style.transform = "scaleX(-1)";
+      } else {
+        previewBox.appendChild(webcam.canvas);
+      }
+
+      await webcam.play();
+      isRunningCam = true;
+      stopCamBtn.disabled = false;
+      setMessage("실시간 웹캠 판별 중입니다.", "ok");
+      rafId = requestAnimationFrame(camLoop);
+    } catch (err) {
+      console.error(err);
+      stopCamera();
+      setMessage("카메라를 열 수 없습니다. 브라우저 권한과 HTTPS 주소를 확인하세요.", "bad");
+    }
+  });
+
+  stopCamBtn.addEventListener("click", () => {
+    stopCamera();
+    setMessage("웹캠이 중지되었습니다.", "muted");
+  });
+
+  imageInput.addEventListener("change", async (event) => {
+    const file = event.target.files && event.target.files[0];
+    if (!file) return;
+
+    stopCamera();
+    const ready = await ensureModelLoaded();
+    if (!ready) {
+      imageInput.value = "";
+      return;
+    }
+
+    clearPreview();
+    currentObjectUrl = URL.createObjectURL(file);
+
+    const img = document.createElement("img");
+    img.alt = "업로드한 이미지";
+    img.onload = async () => {
+      try {
+        const predictions = await model.predict(img, false);
+        renderPredictions(predictions);
+        setMessage("사진 판별 완료: " + file.name, "ok");
+      } catch (err) {
+        console.error(err);
+        setMessage("사진 판별 중 오류가 발생했습니다.", "bad");
+      }
+    };
+    img.src = currentObjectUrl;
+    previewBox.appendChild(img);
+    imageInput.value = "";
+  });
+
+  window.addEventListener("beforeunload", stopCamera);
+
+  if (DEFAULT_MODEL_URL) {
+    ensureModelLoaded();
+  }
+</script>
+</body>
+</html>
